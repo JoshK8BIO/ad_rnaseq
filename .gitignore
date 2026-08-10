@@ -1,0 +1,32 @@
+# --- Data: large / regenerable, kept out of git ---
+# Raw downloads are reproducible from the accession; do not bloat the repo.
+data/raw/*
+data/processed/*
+# but keep the folders themselves and their README placeholders:
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/raw/README.md
+!data/processed/README.md
+
+# --- Generated outputs: regenerable by rerunning scripts ---
+outputs/figures/*
+outputs/tables/*
+outputs/report/*
+!outputs/figures/.gitkeep
+!outputs/tables/.gitkeep
+!outputs/report/.gitkeep
+
+# --- R / renv ---
+.Rhistory
+.RData
+.Rproj.user/
+renv/library/
+renv/local/
+renv/cellar/
+renv/staging/
+# NOTE: renv.lock IS committed (it's the reviewable build recipe). Only the library is ignored.
+
+# --- OS / editor cruft ---
+.DS_Store
+Thumbs.db
+*.swp
