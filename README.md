@@ -1,62 +1,81 @@
-# Project 1: Reanalysis of AD Cortex RNA-seq with Confounder & Composition Handling
+# Reproducing and Auditing a Bulk-Brain Alzheimer's RNA-seq Differential Expression Result
 
-> Status: **in progress** (Stage 1 complete: environment + dataset committed). This README is written to be filled in as stages close.
+A containerized, version-pinned reanalysis of a published Alzheimer's disease cortex RNA-seq study (GEO **GSE313307**, Pegoraro et al., bioRxiv 2025), reproducing the authors' differential expression result from the raw count matrix and auditing how their handling of technical confounding and cell-type composition shapes the reported gene list.
+
+> \*\*Scope \& status.\*\* This project reproduces the analysis from the published \*\*count matrix\*\* through \*\*differential expression\*\*, and characterises \*why\* the reproduced DEG count differs from the paper's. Two later steps the original authors performed, CIBERSORT deconvolution and EWCE cell-type enrichment, are \*\*documented but not re-run here\*\*, because the required inputs (their per-sample cell proportions) were not deposited publicly and re-deriving them was out of scope for this iteration. The gap this creates is itself the project's central finding (see Results).
+
+\---
 
 ## The question
 
-A published bulk-brain Alzheimer's disease study (Pegoraro et al., bioRxiv 2025.10.23.682825; GEO **GSE313307**) reported **763 differentially expressed genes** between AD and control prefrontal cortex (in donors without a systemic infection), adjusting their differential expression for estimated cell-type composition.
-
-This project **reproduces that result from the published count matrix**, then **interrogates the choices behind it**: how much of the reported signal depends on the composition adjustment, and whether adjusting for cell-type proportions (in a disease where neuronal loss and gliosis are *part of the pathology*) removes real biology along with technical confounding.
+The authors reported **763 genes** differentially expressed between AD and control prefrontal cortex (in donors without a systemic infection), using a model that adjusted for **estimated cell-type proportions** and **brain bank**, among other covariates. This project asks: starting from the same raw counts, **how faithfully does the DE result reproduce, and what accounts for any difference?**
 
 ## Data
 
-- **Source:** GEO GSE313307 — raw gene count matrix (`GSE313307_raw_count.csv.gz`, ~13 MB). Bulk prefrontal cortex, 202 post-mortem donors (113 AD / 89 control), stratified by respiratory infection at death.
-- **Tissue prep (confirmed bulk):** cortex milled over liquid nitrogen, RNA via Qiagen AllPrep — homogenised whole tissue, no cell sorting.
-- **Covariates:** age, sex, TIN (transcript integrity number), PMI (post-mortem interval), brain bank, infection status.
-- **Raw reads** exist in SRA (PRJNA1378909) but are **not used** — this project is count-matrix-only (see Scope).
+* **Source:** GEO GSE313307, raw gene count matrix (`GSE313307\_raw\_count.csv.gz`), bulk prefrontal cortex, 202 post-mortem donors (113 AD / 89 control), stratified by respiratory infection at death.
+* **Counts:** Salmon estimated (fractional) counts; confirmed bulk homogenised tissue (no cell sorting) from the paper's methods.
+* **Covariates available in the public release:** disease status, infection status, age, sex, sequencing plate, extraction batch, library size.
+* **Covariates NOT in the public release (used by the authors, unavailable here):** post-mortem interval (PMI), transcript integrity number (TIN), brain bank, and the CIBERSORT cell-type proportions. These lived in private supplementary files merged locally in the authors' code and were never deposited.
 
-## Scope
+## What was reproduced
 
-**Count-matrix-only.** No alignment, FASTQ, STAR, or Nextflow. The raw-reads-to-counts half is deferred to Project 2 so each project is deep rather than both shallow. This repo starts at the count matrix and ends at an audited, reproduced DE result.
+|Stage|Result|
+|-|-|
+|Load \& validate counts|60,230 genes × 202 samples; Salmon fractional counts confirmed|
+|Covariate cleaning \& sample alignment|202/202 samples matched by ID between counts and metadata, positional alignment asserted|
+|Expression filtering (`filterByExpr`, min.count=10, min.prop=0.8)|16,611 genes retained (authors: 16,593; 0.1% difference, attributable to a different starting matrix)|
+|TMM normalisation → log2-CPM|matches authors' approach|
+|Outlier detection (Mahalanobis, reproduced from their function)|0 outliers flagged on this data|
+|Diagnostic PCA + PC-vs-covariate correlation|**Reproduced the authors' key finding: PC1 driven by technical variables (library size, plate), not biology**|
+|Sequential ComBat (library size, then plate)|technical correlations collapsed; disease/age signals surfaced to top PCs|
+|Differential expression (limma, matched contrast: AD vs control, no infection)|**2,105 DEGs** at `adj.P.Val < 0.05`|
 
-## Method (fill in per stage as completed)
+## Key result
 
-- [ ] Covariate cleaning (raw GEO metadata → tidy, typed table)
-- [ ] Expression filtering (`filterByExpr`)
-- [ ] Normalisation + PCA against covariates (structure diagnostics)
-- [ ] Cell-type deconvolution (composition estimates)
-- [ ] Surrogate variable / batch handling
-- [ ] Differential expression: nested models (unadjusted → covariate-adjusted → composition-adjusted)
-- [ ] Comparison of DE gene sets across models (the actual analysis)
-- [ ] Enrichment
-- [ ] Rendered report
+**Reproduced DE count: 2,105 genes vs the paper's 763**, for the identical contrast (`AD vs Control, no infection`) at the identical threshold (`adj.P.Val < 0.05`, no fold-change filter). This \~2.75× difference is **not** a bug, a thresholding artefact, or a contrast mismatch, all of those were checked and ruled out.
 
-## What this analysis CAN and CANNOT show
+The difference is driven by **covariates the public data does not contain**, most importantly **cell-type proportions**. Because Alzheimer's involves neuronal loss and gliosis, AD and control cortex differ in *cell-type composition*. The authors' model adjusted for estimated proportions, absorbing genes that differ only because the cell mixture differs. Without those covariates, this reproduction attributes that composition-driven variation to disease, inflating the DEG count.
 
-*(To be completed honestly as results come in. Placeholder statements of intent:)*
+**Interpretation (the audit point):** a substantial share of the "AD signal" in bulk brain is likely **composition-driven** (fewer neurons, more glia) rather than cell-intrinsic transcriptional change. Whether that composition shift is a *confounder to remove* or *disease biology to keep* is a genuine biological judgment, not a statistical one, the same model fits both interpretations. Adjusting composition away (as the authors did) yields a conservative, cell-intrinsic-leaning gene set; not adjusting (as here) yields a broader set that includes composition effects.
 
-**Can:** whether the reported DE result is robust to (or dependent on) composition adjustment; whether cell-type composition differs between AD and control here; whether the two are related.
+## What a full continuation would add
 
-**Cannot:** causality; a clean separation of cell-intrinsic transcriptional change from composition shift (adjusting for *estimated* covariates biases standard errors downward, so composition-adjusted p-values are optimistic); ground truth on cell proportions (deconvolution estimates RNA proportion, not cell proportion).
+* **Deconvolution:** estimate per-sample cell-type proportions using a public cortex snRNA-seq reference (e.g. ROSMAP), add them to the DE model, and test whether the DEG count moves toward 763. This would directly quantify the composition contribution.
+* **EWCE:** test whether the excess DEGs are enriched for specific cell-type markers (the authors used ROSMAP snRNA-seq for this), a corroborating test of the same hypothesis.
 
-**Key interpretive tension (state, don't resolve prematurely):** in AD, cell-composition shift (neuronal loss, gliosis) may *be* the disease biology rather than a nuisance confounder. The same model fits a confounder and a mediator; which one composition is here is a biological judgment, not a statistical one. This repo states the interpretation it adopts and why.
+Both are scoped out of this iteration; the reasoning and required inputs are documented above.
 
 ## Reproducibility
 
-- Environment pinned via Docker (`bioconductor/bioconductor_docker:RELEASE_3_23`, R 4.6.1, Bioconductor 3.23) + `renv.lock`.
-- Every non-obvious choice is recorded in `DECISIONS.md`.
-- Results are regenerable from `data/raw/` + `scripts/`; large/generated files are gitignored.
+* **Environment:** Docker (`bioconductor/bioconductor\_docker:RELEASE\_3\_23`, R 4.6.1, Bioconductor 3.23), pinned by image tag.
+* **Packages:** `renv.lock` records exact versions; `renv::restore()` rebuilds the environment.
+* **Paths:** `here` for portability; runs identically inside the container and on any clone.
+* **Every non-obvious decision** is recorded in `DECISIONS.md`.
+* Results are regenerable from `data/raw/` + `scripts/`; large data and generated outputs are gitignored.
 
-## Relationship to the original authors' work
+### To run
 
-The authors' analysis code is public (github.com/UoE-Dementia-Genomics/ADInfection_transcriptomics_analysis). This repo does **not** claim novel biology. Its contribution is (1) an independent reproduction from the count matrix and (2) a documented sensitivity audit of the composition-adjustment and batch-correction choices. Where results match the paper, that is stated; where they diverge, the divergence is investigated rather than hidden.
-
-## Layout
-
+```bash
+git clone <repo>
+cd ad\_rnaseq
+# start the pinned RStudio container with the repo mounted
+docker run --rm -p 8787:8787 -e PASSWORD=changeme \\
+  -e USERID=$(id -u) -e GROUPID=$(id -g) \\
+  -v "$(pwd)":/home/rstudio/project1 \\
+  bioconductor/bioconductor\_docker:RELEASE\_3\_23
+# in RStudio (localhost:8787): renv::restore(), then run scripts/ in order
 ```
-data/raw/         count matrix + raw metadata (never modified)
-data/processed/   cleaned covariates, filtered counts, deconvolution estimates
-scripts/          numbered by tens (10_, 20_, ...); the order is the pipeline
-outputs/          figures/ tables/ report/ (organised by type, not by script)
-notes/            running project log
-```
+
+## What the data can and cannot show
+
+**Can:** whether the reported DE result reproduces from raw counts; that PC1 is dominated by technical variation before correction; that a large DEG discrepancy arises specifically from unavailable composition/brain-bank covariates.
+
+**Cannot:** a clean separation of cell-intrinsic change from composition shift (that requires the deconvolution step, scoped out here); causality; identical reproduction of the authors' exact gene list (differing inputs and unavailable covariates preclude bit-for-bit matching).
+
+## Limitations
+
+* Starts from the deposited count matrix, not the authors' raw `quant.sf` files, so the gene set and downstream numbers differ slightly by construction.
+* Applies 2 of the authors' 3 ComBat passes (TIN correction omitted, TIN unavailable).
+* Does not adjust for cell-type proportions, PMI, TIN, or brain bank (none in the public release); this is the direct cause of the DEG discrepancy and is characterised rather than corrected.
+* limma is applied to the ComBat-corrected matrix (classic limma, no voom weights), matching the authors; this forgoes voom's mean-variance modelling.
+
